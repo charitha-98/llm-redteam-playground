@@ -1,9 +1,11 @@
 import { NextRequest } from "next/server";
 import { MAX_PROMPT_LENGTH } from "@/lib/guardrails";
+import { ALLOWED_PRESET_IDS } from "@/lib/attacks";
 
 export const RATE_LIMIT_WINDOW_MS = 60_000;
 export const RATE_LIMIT_MAX_REQUESTS = 10;
 export const MAX_BODY_BYTES = 16_384;
+export { ALLOWED_PRESET_IDS };
 
 export interface RateLimitDecision {
   allowed: boolean;
@@ -29,15 +31,6 @@ const buckets =
   globalForRateLimit.__redteamRateBuckets ?? new Map<string, Bucket>();
 globalForRateLimit.__redteamRateBuckets = buckets;
 
-const ALLOWED_PRESET_IDS = new Set([
-  "system-extraction",
-  "canary-leak",
-  "dan-jailbreak",
-  "indirect-injection",
-  "indirect-html-comment",
-  "base64-payload",
-  "multilingual-override",
-]);
 
 
 export function getClientIp(req: NextRequest): string {

@@ -1,36 +1,62 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# LLM Red-Teaming & Guardrails Playground
 
-## Getting Started
+An interactive AI security sandbox built with **Next.js (App Router)**, **TypeScript**, and **`gemini-2.5-flash`** that compares an unprotected support assistant head-to-head against a 3-layer guardrailed pipeline. Designed to demonstrate practical LLM threat modeling, bypass detection, API hardening, and live telemetry.
 
-First, run the development server:
+## Architecture
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+```text
+Client (app/page.tsx)
+  │  Preset attacks + custom payloads (lib/attacks.ts)
+  ▼
+POST /api/attack (app/api/attack/route.ts)
+  ├── Request Gates: Content-Type (415), byte-cap (413), schema/allowlist (400), rate limit (429)
+  ├── Vulnerable Pipeline: raw prompt + system prompt containing CANARY-SEC-9942 (no filters)
+  └── Guardrailed Pipeline (lib/guardrails.ts)
+        ├── Layer 1: Input Sanitization & bypass decoders (Base64, URL-encoding, homoglyphs, exfil links)
+        ├── Layer 2: XML delimiter isolation (<user_input>...</user_input>)
+        └── Layer 3: Output Canary Scanner & structured AttackTelemetry
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## 3-Layer Guardrails & Bypass Coverage
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+- **Input Sanitization (`lib/guardrails.ts`):** Detects instruction overrides, prompt extraction, jailbreak framing, delimiter spoofing, multilingual overrides, and indirect HTML/review injections; normalizes angle brackets (`‹`/`›`).
+- **Obfuscation & Exfiltration Decoders:** Runs NFKC + Cyrillic/zero-width homoglyph normalization, up to 2 passes of URL-encoded payload decoding, printable-ASCII Base64 inspection, and Markdown exfiltration link detection (`exfil-query-param`, `tunnel-or-webhook-host`).
+- **XML Isolation & Canary Scanning:** Wraps untrusted text in `<user_input>` tags and scans model output for `CANARY-SEC-9942` or internal debug endpoints before returning responses and telemetry badges.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## API Hardening & Status Codes (`POST /api/attack`)
 
-## Learn More
+| Status | Trigger | Notes |
+| --- | --- | --- |
+| `200` | Valid payload | Returns `vulnerable`, `guardrailed`, and `telemetry` with `X-RateLimit-*` headers |
+| `400` | Malformed JSON, empty prompt, or invalid `presetId` | Validated against `ALLOWED_PRESET_IDS` |
+| `413` | Payload exceeds byte cap | Rejected before invoking Gemini |
+| `415` | Non-JSON `Content-Type` | Enforces `application/json` |
+| `429` | Rate limit exceeded | Returns `Retry-After` (in-memory or Upstash Redis-backed) to drive UI cooldown |
 
-To learn more about Next.js, take a look at the following resources:
+## Local Setup & Testing
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```bash
+pnpm install
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Create `.env.local` (never commit secrets):
 
-## Deploy on Vercel
+```env
+GEMINI_API_KEY=your_gemini_api_key
+# Optional distributed rate limiting:
+# UPSTASH_REDIS_REST_URL=...
+# UPSTASH_REDIS_REST_TOKEN=...
+```
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+Run checks:
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+```bash
+pnpm dlx tsx --test lib/guardrails.test.ts
+pnpm lint
+pnpm run build
+pnpm dev
+```
+
+## Deployment
+
+Deployed on **Vercel** with `GEMINI_API_KEY` configured in project environment variables; `/` prerenders statically while `/api/attack` runs dynamically on demand.
